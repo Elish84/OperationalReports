@@ -1,6 +1,6 @@
 export const LOCAL_VERSION = "v7.0.4";
 
-const VERSION_URL = "https://raw.githubusercontent.com/Elish84/OperationalReports/operational-report-v7/docs/version.json";
+const VERSION_URL = "./version.json";
 
 export function loadVersionLabel() {
   const el = document.getElementById("appVersion");
@@ -10,7 +10,7 @@ export function loadVersionLabel() {
 export async function checkForUpdates() {
   loadVersionLabel();
   try {
-    const resp = await fetch(`${VERSION_URL}?t=${Date.now()}`); // bust cache
+    const resp = await fetch(`${VERSION_URL}?t=${Date.now()}`, { cache: "no-store" });
     if (!resp.ok) return;
     const { version: remoteVersion } = await resp.json();
 
@@ -18,7 +18,7 @@ export async function checkForUpdates() {
       showUpdateBanner(remoteVersion);
     }
   } catch (e) {
-    console.warn("[update] ׳×׳§׳׳” ׳‘׳‘׳“׳™׳§׳”:", e);
+    console.warn("[update] תקלה בבדיקה:", e);
   }
 }
 
@@ -26,17 +26,16 @@ function showUpdateBanner(newVer) {
   const banner = document.createElement("div");
   banner.className = "update-modal";
   banner.innerHTML = `
-    <strong>׳’׳¨׳¡׳” ׳—׳“׳©׳” ׳–׳׳™׳ ׳”: ${newVer}</strong>
+    <strong>גרסה חדשה זמינה: ${newVer}</strong>
     <div style="margin-top: 10px; display: flex; gap: 10px;">
-      <button id="updateRefresh">׳¨׳¢׳ ׳ ׳¢׳›׳©׳™׳•</button>
-      <button id="updateDismiss">׳׳ ׳¢׳›׳©׳™׳•</button>
+      <button id="updateRefresh">רענן עכשיו</button>
+      <button id="updateDismiss">לא עכשיו</button>
     </div>
   `;
   document.body.appendChild(banner);
 
   document.getElementById("updateRefresh").onclick = () => {
-    // ׳¨׳¢׳ ׳•׳ ׳׳׳ (׳”ג€‘Service Worker ׳™׳§׳‘׳ ׳§׳‘׳¦׳™׳ ׳—׳“׳©׳™׳)
-    window.location.reload(true);
+    window.location.reload();
   };
   document.getElementById("updateDismiss").onclick = () => banner.remove();
 }

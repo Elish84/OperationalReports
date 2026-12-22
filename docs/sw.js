@@ -16,7 +16,6 @@ const ASSETS = [
   './js/ai-insights.js',
   './js/pwa-manager.js',
   './js/version.js',
-  './version.json',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png'
@@ -74,6 +73,7 @@ self.addEventListener('fetch', (event) => {
   
   const url = new URL(event.request.url);
   if (!url.origin.includes(location.origin)) return;
+  if (url.pathname.endsWith('/version.json')) return;
 
   event.respondWith(
     caches.match(event.request, { ignoreSearch: true }).then((cachedResponse) => {
