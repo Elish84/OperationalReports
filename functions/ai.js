@@ -84,11 +84,28 @@ async function retrieveNearestDocs(admin, questionVector, filters) {
     return snap.docs;
   } catch (err) {
     const missingIndex = err?.code === 9 || /FAILED_PRECONDITION|vector index/i.test(err?.message || '');
-    if (!hasFilters || !missingIndex) throw err;
+    if (!missingIndex) throw err;
 
-    console.warn('[askInsights] Missing filtered vector index - falling back to unfiltered search + in-code filtering');
-    const snap = await base.findNearest('embedding', vec, { limit: 1000, distanceMeasure: 'COSINE' }).get();
-    return snap.docs.filter(doc => matchesFilters(doc.data(), filters)).slice(0, TOP_K);
+    console.warn('[askInsights] Missing vector index for exact query - trying fallback vector indexes');
+    // Fallback 1: bare embedding index (if deployed)
+    if (hasFilters) {
+      try {
+        const snap = await base.findNearest('embedding', vec, { limit: 1000, distanceMeasure: 'COSINE' }).get();
+        return snap.docs.filter(doc => matchesFilters(doc.data(), filters)).slice(0, TOP_K);
+      } catch (e2) {
+        if (!(e2?.code === 9 || /FAILED_PRECONDITION|vector index/i.test(e2?.message || ''))) throw e2;
+      }
+    }
+
+    // Fallback 2: createdAt + embedding index (already exists in firestore.indexes.json)
+    const sinceDate = filters?.dateRange?.start ? new Date(filters.dateRange.start) : new Date(0);
+    const snap = await base
+      .where('createdAt', '>=', sinceDate)
+      .findNearest('embedding', vec, { limit: hasFilters ? 1000 : TOP_K, distanceMeasure: 'COSINE' })
+      .get();
+    return hasFilters
+      ? snap.docs.filter(doc => matchesFilters(doc.data(), filters)).slice(0, TOP_K)
+      : snap.docs;
   }
 }
 

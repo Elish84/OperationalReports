@@ -43,6 +43,13 @@
         { "fieldPath": "createdAt", "order": "ASCENDING" },
         { "fieldPath": "embedding", "vectorConfig": { "dimension": 1536, "flat": {} } }
       ]
+    },
+    {
+      "collectionGroup": "reviews",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "embedding", "vectorConfig": { "dimension": 1536, "flat": {} } }
+      ]
     }
   ],
   "fieldOverrides": []
