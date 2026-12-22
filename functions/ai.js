@@ -36,6 +36,63 @@ export function extractRecordText(data) {
 }
 
 /**
+ * Does a record satisfy the user's filters? (mirrors the Firestore where() clauses)
+ */
+function matchesFilters(d, filters) {
+  if (!filters) return true;
+  if (filters.sector && d.meta?.sector !== filters.sector) return false;
+  if (filters.type && d.type !== filters.type) return false;
+  if (filters.role && d.meta?.role !== filters.role) return false;
+  if (filters.force && d.meta?.force !== filters.force) return false;
+  if (filters.deployment && d.meta?.deployment !== filters.deployment) return false;
+  if (filters.dateRange?.start) {
+    const created = d.createdAt?.toDate ? d.createdAt.toDate() : null;
+    if (!created || created < new Date(filters.dateRange.start)) return false;
+  }
+  return true;
+}
+
+/**
+ * Vector search with metadata filters.
+ *
+ * Firestore needs a dedicated composite *vector index* for every distinct combination of
+ * filter fields (e.g. type + role), so a new combination used to fail with
+ * "9 FAILED_PRECONDITION: Missing vector index configuration" - which the app showed as a
+ * generic communication error. We first try the precise filtered query; if its index does
+ * not exist we fall back to an unfiltered nearest-neighbour search (the base index) over a
+ * wide candidate set and apply the same filters in code.
+ */
+async function retrieveNearestDocs(admin, questionVector, filters) {
+  const TOP_K = 15;
+  const vec = admin.firestore.FieldValue.vector(questionVector);
+  const base = admin.firestore().collection('reviews');
+
+  let filtered = base;
+  let hasFilters = false;
+  if (filters?.sector) { filtered = filtered.where('meta.sector', '==', filters.sector); hasFilters = true; }
+  if (filters?.type) { filtered = filtered.where('type', '==', filters.type); hasFilters = true; }
+  if (filters?.role) { filtered = filtered.where('meta.role', '==', filters.role); hasFilters = true; }
+  if (filters?.force) { filtered = filtered.where('meta.force', '==', filters.force); hasFilters = true; }
+  if (filters?.deployment) { filtered = filtered.where('meta.deployment', '==', filters.deployment); hasFilters = true; }
+  if (filters?.dateRange?.start) {
+    filtered = filtered.where('createdAt', '>=', new Date(filters.dateRange.start));
+    hasFilters = true;
+  }
+
+  try {
+    const snap = await filtered.findNearest('embedding', vec, { limit: TOP_K, distanceMeasure: 'COSINE' }).get();
+    return snap.docs;
+  } catch (err) {
+    const missingIndex = err?.code === 9 || /FAILED_PRECONDITION|vector index/i.test(err?.message || '');
+    if (!hasFilters || !missingIndex) throw err;
+
+    console.warn('[askInsights] Missing filtered vector index - falling back to unfiltered search + in-code filtering');
+    const snap = await base.findNearest('embedding', vec, { limit: 1000, distanceMeasure: 'COSINE' }).get();
+    return snap.docs.filter(doc => matchesFilters(doc.data(), filters)).slice(0, TOP_K);
+  }
+}
+
+/**
  * Flow to answer questions based on reports.
  */
 export const askInsights = ai.defineFlow(
@@ -89,27 +146,8 @@ export const askInsights = ai.defineFlow(
 
     // 2. Hybrid Retrieval (Filters + Vector)
     const admin = (await import('firebase-admin')).default;
-    let query = admin.firestore().collection('reviews');
-
-    // Apply metadata filters if provided
-    if (filters?.sector) query = query.where('meta.sector', '==', filters.sector);
-    if (filters?.type) query = query.where('type', '==', filters.type);
-    if (filters?.role) query = query.where('meta.role', '==', filters.role);
-    if (filters?.force) query = query.where('meta.force', '==', filters.force);
-    if (filters?.deployment) query = query.where('meta.deployment', '==', filters.deployment);
-    if (filters?.dateRange?.start) {
-        query = query.where('createdAt', '>=', new Date(filters.dateRange.start));
-    }
-
-    // Perform Vector Search within pre-filtered results
-    // Ensure we pass the raw array (questionVector)
-    const vectorQuery = query.findNearest('embedding', admin.firestore.FieldValue.vector(questionVector), {
-      limit: 15,
-      distanceMeasure: 'COSINE',
-    });
-
-    const snap = await vectorQuery.get();
-    const records = snap.docs.map(doc => {
+    const docs = await retrieveNearestDocs(admin, questionVector, filters);
+    const records = docs.map(doc => {
       const d = doc.data();
       return {
         id: doc.id,

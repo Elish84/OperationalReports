@@ -1,6 +1,7 @@
-// public/js/dashboard.js (v5)
-import { db } from "./firebase-init.js";
-import { initGlobalAuthUI, watchAuth } from "./auth.js";
+// public/js/dashboard.js (v6)
+import { db, functions } from "./firebase-init.js";
+import { initGlobalAuthUI, watchAuth, waitForAuthReady } from "./auth.js";
+import { httpsCallable } from "https://www.gstatic.com/firebasejs/9.22.2/firebase-functions.js";
 import {
   collection,
   getDocs,
@@ -73,30 +74,63 @@ function toLightRecord(raw) {
   };
 }
 
-async function fetchAllReviews(fromDate = null, maxDocs = 5000) {
+const getDashboardRecordsFn = httpsCallable(functions, "getDashboardRecords");
+let serverSideFetchBroken = false;
+
+// Preferred path: a Cloud Function that reads the records with the Admin SDK and returns
+// ONLY the 6 light fields we chart (select()). The huge embedding vectors never reach the
+// phone, so even thousands of records are a few hundred KB.
+async function fetchViaFunction(fromDate) {
+  const res = await getDashboardRecordsFn({ sinceMs: fromDate ? fromDate.getTime() : null });
+  const rows = res?.data?.records || [];
+  return rows.map((r) => ({
+    eventDate: r.eventMs ? new Date(r.eventMs) : null,
+    sector: String(r.sector || "").trim(),
+    deployment: r.deployment || "",
+    observationsIntegration: r.observationsIntegration || "",
+    type: r.type || "לא ידוע",
+    role: normalizeRole(r.role)
+  }));
+}
+
+// Fallback path (function not deployed yet / failed): page through Firestore directly in
+// small batches. Slower and heavier, because the SDK downloads the full documents.
+async function fetchViaFirestore(fromDate, maxDocs) {
   const all = [];
   let cursor = null;
   const sinceTs = fromDate ? Timestamp.fromDate(fromDate) : null;
-  const batchSize = isMobileDevice() ? 250 : 500;
-  
+  const batchSize = isMobileDevice() ? 100 : 300;
+
   while (all.length < maxDocs) {
     const qParts = [collection(db, "reviews"), orderBy("createdAt", "desc"), limit(batchSize)];
     if (sinceTs) qParts.push(where("createdAt", ">=", sinceTs));
     if (cursor) qParts.push(startAfter(cursor));
-    
+
     const snap = await getDocs(query(...qParts));
-    for (let i = 0; i < snap.docs.length; i++) {
-      all.push(toLightRecord(snap.docs[i].data()));
-    }
+    const n = snap.docs.length;
+    for (let i = 0; i < n; i++) all.push(toLightRecord(snap.docs[i].data()));
+    cursor = n ? snap.docs[n - 1] : null;
 
     if (dashStatus && all.length > 0) dashStatus.textContent = `טוען רשומות (${all.length})...`;
-    if (snap.docs.length < batchSize) break;
-    cursor = snap.docs[snap.docs.length - 1];
-    
-    // Give UI thread and Garbage Collector a moment to breathe between batches
-    await new Promise(r => setTimeout(r, 15));
+    if (n < batchSize) break;
+
+    // Let the garbage collector reclaim the previous batch before pulling the next one
+    await new Promise((r) => setTimeout(r, isMobileDevice() ? 60 : 15));
   }
   return all;
+}
+
+async function fetchAllReviews(fromDate = null, maxDocs = 5000) {
+  if (!serverSideFetchBroken) {
+    try {
+      if (dashStatus) dashStatus.textContent = "טוען רשומות...";
+      return await fetchViaFunction(fromDate);
+    } catch (err) {
+      console.warn("[Dashboard] Server-side fetch unavailable, falling back to Firestore paging:", err?.code || err?.message || err);
+      serverSideFetchBroken = true;
+    }
+  }
+  return fetchViaFirestore(fromDate, maxDocs);
 }
 
 function aggregate(lightDocs, { fromDate, toDateEnd, typeFilter, obsFilter, deploymentFilter }) {
@@ -219,6 +253,20 @@ function renderTable(agg) {
   el('table').textContent = lines.join('\n').trim();
 }
 
+// The "active" deployment for this user: the active deployment this device reports on
+// (saved device profile) if there is one, otherwise the first deployment marked active.
+function pickDefaultDeployment(lists) {
+  const deps = (lists?.deployments || []).map(d => typeof d === 'object' ? d : { name: d, active: true });
+  const active = deps.filter(d => d.active && d.name);
+  if (!active.length) return "";
+  try {
+    const devId = localStorage.getItem("8109_device_id");
+    const prof = devId ? JSON.parse(localStorage.getItem("8109_device_profile_" + devId) || "null") : null;
+    if (prof?.deployment && active.some(d => d.name === prof.deployment)) return prof.deployment;
+  } catch (_) {}
+  return active[0].name;
+}
+
 async function initDashboard() {
   try {
     if (!globalLists) {
@@ -228,6 +276,15 @@ async function initDashboard() {
       
       const deploymentOptions = (globalLists.deployments || []).map(d => typeof d === 'object' ? d.name : d);
       populateSelect("deploymentFilter", deploymentOptions, val("deploymentFilter"), "הכל");
+
+      // Default the deployment filter to the user's active deployment (can still be changed)
+      if (!val("deploymentFilter")) {
+        const defaultDep = pickDefaultDeployment(globalLists);
+        if (defaultDep && deploymentOptions.includes(defaultDep)) {
+          const depSel = el("deploymentFilter");
+          if (depSel) depSel.value = defaultDep;
+        }
+      }
       
       updateDashboardSectors(); // Set initial SECTORS
       
@@ -262,6 +319,7 @@ let cachedFetchKey = "";
 async function loadDashboard() {
   try {
     dashStatus.textContent = 'טוען...';
+    await waitForAuthReady();
     await initDashboard();
     
     const { fromDate, toDateEnd, label } = getDateRange();

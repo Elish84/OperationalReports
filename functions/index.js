@@ -66,6 +66,50 @@ export const getStats = onCall(async (request) => {
 });
 
 /**
+ * Light-weight records for the dashboard charts.
+ * Reads with the Admin SDK and uses select() so the heavy fields (1536-float embedding,
+ * free text) are never sent to the client. This is what keeps the dashboard from crashing
+ * on phones when loading ~1000 records.
+ */
+export const getDashboardRecords = onCall({ memory: '512MiB', timeoutSeconds: 120 }, async (request) => {
+  assertAuthed(request.auth);
+  await assertAdmin(request.auth.uid);
+
+  const sinceMs = Number(request.data?.sinceMs) || null;
+  const MAX_DOCS = 10000;
+
+  let q = admin.firestore().collection("reviews")
+    .select("type", "createdAt", "eventAt", "sector", "role", "observationsIntegration",
+            "meta.sector", "meta.role", "meta.deployment", "operationalEmployment")
+    .orderBy("createdAt", "desc");
+  if (sinceMs) q = q.where("createdAt", ">=", new Date(sinceMs));
+
+  const records = [];
+  let last = null;
+  while (records.length < MAX_DOCS) {
+    let page = q.limit(1000);
+    if (last) page = page.startAfter(last);
+    const snap = await page.get();
+    snap.forEach((doc) => {
+      const d = doc.data() || {};
+      const ts = d.eventAt || d.createdAt;
+      records.push({
+        eventMs: ts && typeof ts.toMillis === "function" ? ts.toMillis() : null,
+        type: d.type || "",
+        sector: d.sector || d.meta?.sector || "",
+        role: d.role || d.meta?.role || "",
+        deployment: d.meta?.deployment || d.operationalEmployment || "",
+        observationsIntegration: d.observationsIntegration || ""
+      });
+    });
+    if (snap.size < 1000) break;
+    last = snap.docs[snap.docs.length - 1];
+  }
+
+  return { records, total: records.length };
+});
+
+/**
  * AI Insights Flow exported using Genkit 1.x helper
  */
 export const askInsights = onCallGenkit(

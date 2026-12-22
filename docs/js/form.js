@@ -187,7 +187,6 @@ function normalizeForScore(obj) {
   return norm;
 }
 
-const STORAGE_KEY = "8109_form_context";
 const DEVICE_ID_KEY = "8109_device_id";
 const PROFILE_PREFIX = "8109_device_profile_";
 
@@ -254,16 +253,8 @@ function applySavedProfileToForm() {
   return true;
 }
 
-function saveContext() {
-  const context = {
-    role: val("role"),
-    name: valTrim("name"),
-    sector: val("sector"),
-    force: valTrim("force"),
-    deployment: val("deployment")
-  };
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(context));
-}
+// Legacy auto-saved draft (included the force/mission name). No longer used - removed on load.
+const LEGACY_DRAFT_KEY = "8109_form_context";
 
 function resetForm() {
   const ids = [
@@ -293,28 +284,10 @@ function resetForm() {
 }
 
 function loadContext() {
-  const savedProfile = getSavedProfile();
-  const contextStr = localStorage.getItem(STORAGE_KEY);
-  let source = null;
-
-  if (contextStr) {
-    try { source = JSON.parse(contextStr); } catch (e) {}
-  }
-  const effective = {
-    deployment: source?.deployment || savedProfile?.deployment || "",
-    sector: source?.sector || savedProfile?.sector || "",
-    role: source?.role || savedProfile?.role || "",
-    name: source?.name || savedProfile?.name || "",
-    force: source?.force || ""
-  };
-
-  if (effective.deployment && el("deployment")) el("deployment").value = effective.deployment;
-  updateSectors();
-  if (effective.sector && el("sector")) el("sector").value = effective.sector;
-  if (effective.role && el("role")) el("role").value = effective.role;
-  if (effective.name && el("name")) el("name").value = effective.name;
-  if (effective.force && el("force")) el("force").value = effective.force;
-
+  // Only the profile the user explicitly approved on this device is restored:
+  // deployment, sector, full name, role. Never the force/mission name.
+  localStorage.removeItem(LEGACY_DRAFT_KEY);
+  applySavedProfileToForm();
   el("type")?.dispatchEvent(new Event("change"));
 }
 
@@ -338,13 +311,11 @@ function updateSectors(preferredSector = null) {
 async function loadDynamicLists() {
   try {
     const savedProfile = getSavedProfile();
-    let draft = null;
-    try { draft = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null"); } catch (e) {}
 
-    const targetDeployment = val("deployment") || draft?.deployment || savedProfile?.deployment || "";
-    const targetSector = val("sector") || draft?.sector || savedProfile?.sector || "";
-    const targetRole = val("role") || draft?.role || savedProfile?.role || "";
-    const targetName = valTrim("name") || draft?.name || savedProfile?.name || "";
+    const targetDeployment = val("deployment") || savedProfile?.deployment || "";
+    const targetSector = val("sector") || savedProfile?.sector || "";
+    const targetRole = val("role") || savedProfile?.role || "";
+    const targetName = valTrim("name") || savedProfile?.name || "";
 
     const lists = await fetchLists();
     cachedLists = lists;
@@ -505,19 +476,68 @@ function collectData() {
 }
 
 
+const SAVE_TIMEOUT_MS = 8000;
+
+function withTimeout(promise, ms) {
+  let timer;
+  const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve({ timedOut: true }), ms); });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+const VALIDATION_MESSAGES = new Set([
+  "נא למלא את שדה שילוב תצפיות בתרגילים",
+  "נא לבחור תעסוקה מבצעית",
+  "נא למלא את שדה כוח/משימה"
+]);
+
+let isSaving = false;
+
 el("saveBtn")?.addEventListener("click", async () => {
+  if (isSaving) return;
+
+  // ---- Step 1 (synchronous, inside the click gesture): validate + build the message ----
+  let data, waUrl, txt;
   try {
-    await ensureAnon();
-    const data = collectData();
+    data = collectData();
     data.meta.deviceId = getOrCreateDeviceId();
     data.createdAt = serverTimestamp();
     data.schemaVersion = 7;
+    txt = buildWhatsappText(data);
+    waUrl = "https://wa.me/?text=" + encodeURIComponent(txt);
+  } catch (e) {
+    console.error(e);
+    if (VALIDATION_MESSAGES.has(e.message)) {
+      alert(e.message);
+      if (statusLine) statusLine.textContent = "❌ " + e.message;
+    } else if (statusLine) {
+      statusLine.textContent = "❌ שגיאה בהכנת הטופס";
+    }
+    return;
+  }
 
+  isSaving = true;
+  const saveBtn = el("saveBtn");
+  if (saveBtn) saveBtn.disabled = true;
+
+  // ---- Step 2: on desktop reserve the WhatsApp tab NOW. Browsers only allow window.open
+  // inside the click gesture; after the awaits below it would be silently popup-blocked
+  // (this was why WhatsApp did not always open). ----
+  let waWindow = null;
+  if (!isMobile()) {
+    try { waWindow = window.open("about:blank", "_blank"); } catch (_) { waWindow = null; }
+  }
+
+  try {
     if (statusLine) statusLine.textContent = "⌛ שומר ומייצא...";
+    await ensureAnon();
 
-    const res = await saveIfNeeded(data);
+    // The Firestore write promise only resolves after server ack. On a weak/offline
+    // connection that can take forever, so don't make WhatsApp wait for it - the SDK
+    // keeps the write queued and syncs it automatically when the connection returns.
+    const saveResult = await withTimeout(saveIfNeeded(data), SAVE_TIMEOUT_MS);
+    const res = saveResult.timedOut ? { id: null, isDuplicate: false, pending: true } : saveResult;
 
-    // Check if we should offer to save/update the user's profile on this device
+    // Offer to remember deployment / sector / name / role on this device (never the force name)
     const currentProfile = {
       deployment: data.meta.deployment || "",
       sector: data.meta.sector || "",
@@ -534,52 +554,50 @@ el("saveBtn")?.addEventListener("click", async () => {
       }
     }
 
-    const txt = buildWhatsappText(data);
-    const waUrl = "https://wa.me/?text=" + encodeURIComponent(txt);
+    // Clipboard is only a convenience - never let it block or break the flow
+    try { await withTimeout(navigator.clipboard.writeText(txt), 1500); } catch (err) { console.warn("[form] Clipboard failed:", err); }
 
-    // Try clipboard
-    try { await navigator.clipboard.writeText(txt); } catch (err) { console.warn("[form] Clipboard failed:", err); }
-
-    // Clear form and draft context after success (will re-populate saved device profile if approved)
-    localStorage.removeItem(STORAGE_KEY);
     resetForm();
 
-    // Navigation
+    // ---- Step 3: open WhatsApp ----
     if (isMobile()) {
-      // On mobile, direct location change is more reliable for app intents
+      // On mobile a direct location change is the most reliable way to trigger the app intent
       window.location.href = waUrl;
+    } else if (waWindow && !waWindow.closed) {
+      waWindow.location.href = waUrl;
     } else {
-      // On desktop, open in new tab
-      window.open(waUrl, "_blank", "noopener");
+      // Popup was blocked - the manual link below is the fallback
+      try { window.open(waUrl, "_blank"); } catch (_) {}
     }
 
+    // Always leave a manual link in case the WhatsApp app/tab did not open
     if (statusLine) {
-      statusLine.textContent = res.isDuplicate
-        ? `📲 נשמר בעבר (נמנע כפילות). נפתח וואטסאפ… מזהה: ${res.id}`
-        : `📲 נשמר. נפתח וואטסאפ… מזהה: ${res.id}`;
+      statusLine.textContent = "";
+      const msg = document.createElement("span");
+      msg.textContent = res.pending
+        ? "📲 הדוח בתור לשמירה (אין קליטה יציבה) ויסונכרן אוטומטית. "
+        : (res.isDuplicate ? "📲 נשמר בעבר (נמנע כפילות). " : "📲 נשמר. ");
+      const link = document.createElement("a");
+      link.href = waUrl;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = "וואטסאפ לא נפתח? לחץ כאן לשליחה";
+      link.style.color = "var(--accent)";
+      statusLine.append(msg, link);
     }
   } catch (e) {
     console.error(e);
-    if (e.message === "נא למלא את שדה שילוב תצפיות בתרגילים" || 
-        e.message === "נא לבחור תעסוקה מבצעית" || 
-        e.message === "נא למלא את שדה כוח/משימה") {
-      alert(e.message);
-      if (statusLine) statusLine.textContent = "❌ " + e.message;
-      return;
-    }
+    try { if (waWindow && !waWindow.closed) waWindow.close(); } catch (_) {}
     if (statusLine) statusLine.textContent = "❌ שמירה/יצוא לוואטסאפ נכשל";
+  } finally {
+    isSaving = false;
+    if (saveBtn) saveBtn.disabled = false;
   }
 });
 
 
-// Persistence hooks
-["role", "name", "sector", "force", "deployment"].forEach(id => {
-  el(id)?.addEventListener("change", (e) => {
-    if (id === "deployment") updateSectors();
-    saveContext();
-  });
-  el(id)?.addEventListener("blur", saveContext);
-});
+// Selecting a deployment narrows the sector list to that deployment's sectors
+el("deployment")?.addEventListener("change", () => updateSectors());
 
 // Initial load
 async function initForm() {

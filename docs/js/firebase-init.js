@@ -15,10 +15,17 @@ setPersistence(auth, browserLocalPersistence)
   .catch((err) => console.error("Auth persistence error:", err));
 
 // Firestore Offline Persistence
-enableIndexedDbPersistence(db).catch((err) => {
+// Only on the report form (where offline use matters). On dashboard / records / AI pages
+// we fetch hundreds of big documents (each carries a 1536-float embedding vector);
+// the persistent cache keeps ALL of them in memory + IndexedDB, which crashes mobile
+// browsers at around 500 documents.
+const HEAVY_PAGE = /(dashboard|reports|ai)(\.html)?$/i.test(window.location.pathname);
+if (!HEAVY_PAGE) {
+  enableIndexedDbPersistence(db).catch((err) => {
     if (err.code == 'failed-precondition') {
-        console.warn("Firestore: Multiple tabs open, persistence can only be enabled in one tab at a time.");
+      console.warn("Firestore: Multiple tabs open, persistence can only be enabled in one tab at a time.");
     } else if (err.code == 'unimplemented') {
-        console.warn("Firestore: The current browser does not support all of the features required to enable persistence.");
+      console.warn("Firestore: The current browser does not support all of the features required to enable persistence.");
     }
-});
+  });
+}

@@ -10,6 +10,40 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png"/>
   <link rel="manifest" href="manifest.json"/>
   <link rel="stylesheet" href="assets/style.css"/>
+  <style>
+    /* Aligned filter grid: equal-width cells, labels on top, same control height */
+    #filtersCard .row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px;
+      align-items: end;
+      margin-bottom: 12px;
+    }
+    #filtersCard .row > div { min-width: 0; }
+    #filtersCard label {
+      margin: 0 0 6px;
+      line-height: 1.2;
+      min-height: 16px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #filtersCard select,
+    #filtersCard input[type="text"] {
+      width: 100%;
+      min-width: 0;
+      height: 46px;
+      box-sizing: border-box;
+    }
+    #filtersCard .actions { margin-top: 4px; }
+    #filtersCard .actions button { flex: 1 1 150px; }
+
+    @media (max-width: 600px) {
+      #filtersCard .row { grid-template-columns: 1fr 1fr; gap: 10px; }
+      #filtersCard .row > div.wide { grid-column: 1 / -1; }
+      #filtersCard .actions button { flex: 1 1 100%; }
+    }
+  </style>
 </head>
 <body>
 <header>
@@ -29,7 +63,7 @@
 
 <div class="container">
 
-  <div class="card">
+  <div class="card" id="filtersCard">
     <h3>פילטרים</h3>
     <div class="row">
       <div>
@@ -41,6 +75,7 @@
           <option value="תרגיל מסגרתי אורגני">תרגיל מסגרתי אורגני</option>
           <option value="תרגיל משולב כוחות">תרגיל משולב כוחות</option>
           <option value="ביקורת חמ״ל">ביקורת חמ״ל</option>
+          <option value="סיכום פעילות רחפן 🚁">🚁 סיכום פעילות רחפן</option>
           <option value="סיכום פעילות התקפית ⚔️">⚔️ סיכום פעילות התקפית</option>
         </select>
       </div>
@@ -75,14 +110,14 @@
       </div>
     </div>
     <div class="row">
-      <div>
+      <div class="wide">
         <label>חיפוש בשם מבצע</label>
         <input type="text" name="email" style="display:none" tabIndex="-1">
         <input id="filterName" name="xyz_name_fld" placeholder="לדוגמה: אלי" 
           readonly onfocus="this.removeAttribute('readonly');"
           autocomplete="one-time-code"/>
       </div>
-      <div>
+      <div class="wide">
         <label>חיפוש חופשי (כותרת משימה)</label>
         <input type="text" name="username" style="display:none" tabIndex="-1">
         <input id="filterMissionTitle" name="xyz_desc_fld" placeholder="לדוגמה: מארב / תרגיל" 

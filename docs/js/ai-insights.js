@@ -123,7 +123,9 @@ export async function initAiInsights() {
                 let linkHtml = debugUrl ? `<br><br><a href="${debugUrl[0]}" target="_blank" style="color:#60a5fa; text-decoration:underline;">👉 לחץ כאן ליצירת האינדקס החסר</a>` : "";
                 resultContent.innerHTML = `<span style='color:#f87171;'>❌ שגיאת מערכת: המסנן שבחרת דורש 'אינדקס' במסד הנתונים שעדיין לא קיים או נמצא בבנייה. (לוקח כ-5 דקות מרגע השיגור).</span>` + linkHtml;
             } else {
-                resultContent.innerHTML = "<span style='color:#f87171;'>❌ שגיאה בתקשורת עם הינשוף. נסה שוב בעוד רגע (ייתכן ותוקף החיבור פג).</span>";
+                const detail = [err.code, err.message].filter(Boolean).join(" · ");
+                resultContent.innerHTML = "<span style='color:#f87171;'>❌ שגיאה בתקשורת עם הינשוף. נסה שוב בעוד רגע.</span>" +
+                    (detail ? `<br><small style='opacity:.7;direction:ltr;display:block;margin-top:6px'>${detail.replace(/[<>&]/g, "")}</small>` : "");
             }
         } finally {
             askBtn.disabled = false;

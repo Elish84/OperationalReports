@@ -1,6 +1,6 @@
 // public/js/reports.js (v3)
 import { db } from "./firebase-init.js";
-import { initGlobalAuthUI, watchAuth } from "./auth.js";
+import { initGlobalAuthUI, watchAuth, waitForAuthReady } from "./auth.js";
 import { buildWhatsappText } from "./pdf.js";
 import {
   collection, getDocs, query, orderBy, limit, startAfter, Timestamp,
@@ -333,18 +333,25 @@ function appendRows(rows){
   }
 }
 
+const PAGE_SIZE = /Android|iPhone|iPad|iPod|Mobi/i.test(navigator.userAgent) ? 100 : 200;
+
 async function loadPage({ reset }){
   try{
     listStatus.textContent = 'טוען...';
     el('moreBtn').classList.add('hidden');
     if (reset) { tbody.innerHTML = ''; lastDoc = null; currentRows = []; currentFilteredRows = []; }
 
+    await waitForAuthReady();
     const daysBack = Number(el('filterDays').value || 30);
     const since = Timestamp.fromDate(new Date(Date.now() - daysBack * 24*60*60*1000));
-    const qParts = [collection(db, 'reviews'), orderBy('createdAt', 'desc'), limit(200)];
+    const qParts = [collection(db, 'reviews'), orderBy('createdAt', 'desc'), limit(PAGE_SIZE)];
     if (lastDoc) qParts.splice(qParts.length - 1, 0, startAfter(lastDoc));
     const snap = await getDocs(query(...qParts));
-    const fetched = snap.docs.map(d => ({ id:d.id, data:d.data() })).filter(({data}) => {
+    const fetched = snap.docs.map(d => {
+      // Drop the 1536-float AI embedding vector - it is never shown and eats phone memory
+      const { embedding, ...data } = d.data();
+      return { id: d.id, data };
+    }).filter(({data}) => {
       const created = data?.createdAt?.toDate?.();
       return created ? created >= since.toDate() : true;
     });
@@ -354,7 +361,7 @@ async function loadPage({ reset }){
     appendRows(currentFilteredRows);
     lastDoc = snap.docs[snap.docs.length - 1] || lastDoc;
     listStatus.textContent = `✅ נטענו ${currentFilteredRows.length} רשומות`;
-    if (snap.docs.length === 200) el('moreBtn').classList.remove('hidden');
+    if (snap.docs.length === PAGE_SIZE) el('moreBtn').classList.remove('hidden');
   } catch (e) {
     console.error("Reports Load Error:", e);
     listStatus.innerHTML = `❌ שגיאת טעינה: <br><small>${e.message || e}</small>`;
