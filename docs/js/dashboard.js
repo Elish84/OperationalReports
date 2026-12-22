@@ -157,18 +157,135 @@ function aggregate(lightDocs, { fromDate, toDateEnd, typeFilter, obsFilter, depl
   return { bySector, types: [...typesSet].sort(), kept };
 }
 
+// Owl Tactical color palette
+const COLOR_TZMM = "#34d399";       // Emerald
+const COLOR_TZMM_HOVER = "#10b981";
+const COLOR_CMD = "#38bdf8";        // Sky-Cyan
+const COLOR_CMD_HOVER = "#0ea5e9";
+const GRID_COLOR = "rgba(255,255,255,0.07)";
+const TICK_COLOR = "rgba(226,232,240,0.88)";
+
+const TYPE_STYLE = {
+  "ביקורת קצה מבצעי":      { short: "ביקורת קצה",     color: "#38bdf8" },
+  "תרגול משימה":           { short: "תרגול משימה",    color: "#34d399" },
+  "תרגיל מסגרתי אורגני":   { short: "תרגיל אורגני",   color: "#818cf8" },
+  "תרגיל משולב כוחות":     { short: "תרגיל משולב",    color: "#fbbf24" },
+  "סיכום פעילות התקפית":   { short: "פעילות התקפית",  color: "#fb7185" },
+  "סיכום פעילות רחפן":     { short: "פעילות רחפן",    color: "#2dd4bf" },
+  "ביקורת חמ״ל":           { short: "ביקורת חמ״ל",    color: "#c084fc" },
+};
+const FALLBACK_COLORS = ["#38bdf8", "#34d399", "#fbbf24", "#818cf8", "#fb7185", "#2dd4bf", "#c084fc"];
+
+function getTypeShortLabel(type) {
+  const norm = normalizeType(type);
+  return TYPE_STYLE[norm]?.short || norm;
+}
+
+function getTypeColor(type, fallbackIdx = 0) {
+  const norm = normalizeType(type);
+  return TYPE_STYLE[norm]?.color || FALLBACK_COLORS[fallbackIdx % FALLBACK_COLORS.length];
+}
+
+function renderKPIs(agg, rangeLabel) {
+  const row = el("kpiRow");
+  if (!row) return;
+  let totalTzmm = 0, totalCmd = 0;
+  let topSector = "—", topCount = 0;
+
+  for (const s of SECTORS) {
+    const sec = agg.bySector[s];
+    if (!sec) continue;
+    totalTzmm += sec.totals.tzmm;
+    totalCmd += sec.totals.other;
+    const sum = sec.totals.tzmm + sec.totals.other;
+    if (sum > topCount) {
+      topCount = sum;
+      topSector = s;
+    }
+  }
+  const grandTotal = totalTzmm + totalCmd;
+  const pct = (n) => grandTotal > 0 ? `${Math.round((n / grandTotal) * 100)}% מהסה״כ` : "0%";
+
+  el("kpiTotal").textContent = grandTotal.toLocaleString("he-IL");
+  el("kpiRange").textContent = rangeLabel || "";
+  el("kpiTzmm").textContent = totalTzmm.toLocaleString("he-IL");
+  el("kpiTzmmPct").textContent = pct(totalTzmm);
+  el("kpiCmd").textContent = totalCmd.toLocaleString("he-IL");
+  el("kpiCmdPct").textContent = pct(totalCmd);
+  el("kpiTopSector").textContent = topCount > 0 ? topSector : "—";
+  el("kpiTopSectorCount").textContent = topCount > 0 ? `${topCount} דוחות` : "אין נתונים";
+  row.classList.remove("hidden");
+}
+
 function renderChartForSector(canvasId, labels, countsByType) {
   const ctx = document.getElementById(canvasId); if (!ctx) return; charts.get(canvasId)?.destroy();
   const mobile = isMobileDevice();
+  const shortLabels = labels.map(getTypeShortLabel);
+
   const chart = new Chart(ctx, {
     type: "bar",
-    data: { labels, datasets: [ { label: 'צמ״מ', data: labels.map((t) => countsByType[t]?.tzmm || 0), stack: "s" }, { label: OTHER_LABEL, data: labels.map((t) => countsByType[t]?.other || 0), stack: "s" } ] },
+    data: {
+      labels: shortLabels,
+      datasets: [
+        {
+          label: 'צמ״מ',
+          data: labels.map((t) => countsByType[t]?.tzmm || 0),
+          backgroundColor: COLOR_TZMM,
+          hoverBackgroundColor: COLOR_TZMM_HOVER,
+          borderRadius: 6,
+          borderSkipped: false,
+          maxBarThickness: 22,
+          stack: "s"
+        },
+        {
+          label: OTHER_LABEL,
+          data: labels.map((t) => countsByType[t]?.other || 0),
+          backgroundColor: COLOR_CMD,
+          hoverBackgroundColor: COLOR_CMD_HOVER,
+          borderRadius: 6,
+          borderSkipped: false,
+          maxBarThickness: 22,
+          stack: "s"
+        }
+      ]
+    },
     options: {
+      indexAxis: "y",
       responsive: true,
       maintainAspectRatio: false,
       devicePixelRatio: mobile ? Math.min(window.devicePixelRatio || 1, 1.5) : undefined,
-      animation: mobile ? false : { duration: 600 },
-      scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } } }
+      animation: mobile ? false : { duration: 450 },
+      scales: {
+        x: {
+          stacked: true,
+          beginAtZero: true,
+          grid: { color: GRID_COLOR },
+          border: { display: false },
+          ticks: { precision: 0, color: TICK_COLOR, font: { size: 11 } }
+        },
+        y: {
+          stacked: true,
+          grid: { display: false },
+          border: { display: false },
+          ticks: { color: TICK_COLOR, font: { size: mobile ? 11 : 12, weight: "600" } }
+        }
+      },
+      plugins: {
+        legend: { display: false }, // Single shared legend is rendered above the sector grid
+        tooltip: {
+          rtl: true,
+          backgroundColor: "rgba(11,18,32,0.95)",
+          borderColor: "rgba(255,255,255,0.12)",
+          borderWidth: 1,
+          padding: 10,
+          callbacks: {
+            title: (items) => {
+              const idx = items[0]?.dataIndex ?? 0;
+              return labels[idx] || "";
+            }
+          }
+        }
+      }
     },
   });
   charts.set(canvasId, chart);
@@ -181,10 +298,20 @@ function renderCommandersBySectorChart(agg) {
   charts.get(canvasId)?.destroy();
 
   const labels = SECTORS;
-  const types = agg.types.length ? agg.types : ['אין נתונים'];
-  const datasets = types.map((type) => ({
-    label: type,
+  // Only show types that actually have commander reports, keeping the legend clean & minimal
+  const activeTypes = agg.types.filter((type) =>
+    labels.some((sector) => (agg.bySector[sector]?.byType?.[type]?.other || 0) > 0)
+  );
+  const types = activeTypes.length ? activeTypes : ['אין נתונים'];
+
+  const datasets = types.map((type, idx) => ({
+    label: getTypeShortLabel(type),
+    fullType: type,
     data: labels.map((sector) => agg.bySector[sector]?.byType?.[type]?.other || 0),
+    backgroundColor: type === 'אין נתונים' ? 'rgba(148,163,184,0.3)' : getTypeColor(type, idx),
+    borderRadius: 6,
+    borderSkipped: false,
+    maxBarThickness: 44,
     stack: 'commanders'
   }));
 
@@ -196,13 +323,49 @@ function renderCommandersBySectorChart(agg) {
       responsive: true,
       maintainAspectRatio: false,
       devicePixelRatio: mobile ? Math.min(window.devicePixelRatio || 1, 1.5) : undefined,
-      animation: mobile ? false : { duration: 600 },
+      animation: mobile ? false : { duration: 450 },
       scales: {
-        x: { stacked: true },
-        y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } }
+        x: {
+          stacked: true,
+          grid: { display: false },
+          border: { display: false },
+          ticks: { color: TICK_COLOR, font: { size: mobile ? 11 : 12, weight: "600" } }
+        },
+        y: {
+          stacked: true,
+          beginAtZero: true,
+          grid: { color: GRID_COLOR },
+          border: { display: false },
+          ticks: { precision: 0, color: TICK_COLOR, font: { size: 11 } }
+        }
       },
       plugins: {
-        legend: { position: 'bottom' }
+        legend: {
+          position: 'bottom',
+          rtl: true,
+          labels: {
+            usePointStyle: true,
+            pointStyle: 'circle',
+            boxWidth: 8,
+            boxHeight: 8,
+            padding: mobile ? 10 : 14,
+            color: TICK_COLOR,
+            font: { size: mobile ? 11 : 12 }
+          }
+        },
+        tooltip: {
+          rtl: true,
+          backgroundColor: "rgba(11,18,32,0.95)",
+          borderColor: "rgba(255,255,255,0.12)",
+          borderWidth: 1,
+          padding: 10,
+          callbacks: {
+            label: (item) => {
+              const name = item.dataset.fullType || item.dataset.label;
+              return ` ${name}: ${item.parsed.y}`;
+            }
+          }
+        }
       }
     }
   });
@@ -367,17 +530,30 @@ async function loadDashboard() {
       }
 
       const container = el("sectorChartsContainer");
+      const chartHeight = Math.max(190, labels.length * 40 + 44);
       if (container) {
         container.innerHTML = "";
         SECTORS.forEach((s, i) => {
+          const secTotals = agg.bySector[s]?.totals || { tzmm: 0, other: 0 };
+          const secSum = secTotals.tzmm + secTotals.other;
           const card = document.createElement("div");
           card.className = "card";
-          card.innerHTML = `<h3>${s}</h3><div class="chartWrap"><canvas id="chart_sector_${i}"></canvas></div>`;
+          card.innerHTML = `
+            <div class="sector-card-head">
+              <h3>${s}</h3>
+              <div class="sector-pills">
+                <span class="sector-pill tzmm">צמ״מ ${secTotals.tzmm}</span>
+                <span class="sector-pill cmd">מפקדים ${secTotals.other}</span>
+                <span class="sector-pill">סה״כ ${secSum}</span>
+              </div>
+            </div>
+            <div class="chartWrap" style="height:${chartHeight}px"><canvas id="chart_sector_${i}"></canvas></div>`;
           container.appendChild(card);
         });
       }
       
-      // Initial render for commanders chart
+      // Render KPI summary cards, commanders chart, and counts table
+      renderKPIs(agg, label);
       renderCommandersBySectorChart(agg);
       renderTable(agg);
 

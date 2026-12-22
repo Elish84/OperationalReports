@@ -1,4 +1,4 @@
-export const LOCAL_VERSION = "v7.0.4";
+export const LOCAL_VERSION = "v7.0.5";
 
 const VERSION_URL = "./version.json";
 

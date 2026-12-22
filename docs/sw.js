@@ -1,4 +1,4 @@
-const CACHE_NAME = '8109-v7.0.4';
+const CACHE_NAME = '8109-v7.0.5';
 const ASSETS = [
   './',
   './index.html',

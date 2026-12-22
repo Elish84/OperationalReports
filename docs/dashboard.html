@@ -64,20 +64,103 @@
     #customDateRange.hidden{ display:none; }
 
     .chartWrap{
-      height: 320px;
-      min-height: 260px;
+      height: 300px;
+      min-height: 220px;
       position: relative;
-      border: 1px solid var(--dashBorder);
-      border-radius: 16px;
-      background: rgba(0,0,0,.06);
-      padding: 10px;
-      margin-bottom: 15px;
+      border: 1px solid rgba(255,255,255,.07);
+      border-radius: 14px;
+      background: rgba(8,14,28,.45);
+      padding: 12px 14px;
+      margin-top: 10px;
     }
 
+    /* KPI Summary Row */
+    .kpi-grid{
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .kpi-card{
+      background: linear-gradient(180deg, rgba(18,28,47,.95), rgba(13,21,38,.88));
+      border: 1px solid var(--line);
+      border-radius: var(--r);
+      padding: 12px 14px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .kpi-label{ font-size: 12px; color: var(--dashText2); font-weight: 600; }
+    .kpi-value{ font-size: 24px; font-weight: 800; line-height: 1.15; letter-spacing: -.3px; }
+    .kpi-sub{ font-size: 11px; color: var(--muted); }
+    .kpi-card.kpi-total .kpi-value{ color: #f8fafc; }
+    .kpi-card.kpi-tzmm .kpi-value{ color: #34d399; }
+    .kpi-card.kpi-cmd .kpi-value{ color: #38bdf8; }
+    .kpi-card.kpi-top .kpi-value{ color: #fbbf24; font-size: 19px; }
+
+    /* Shared Sector Legend & Grid */
+    .section-head{
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .shared-legend{
+      display: inline-flex;
+      align-items: center;
+      gap: 14px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(255,255,255,.05);
+      border: 1px solid rgba(255,255,255,.09);
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .legend-item{ display: inline-flex; align-items: center; gap: 6px; }
+    .legend-dot{ width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+
+    #sectorChartsContainer{
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    #sectorChartsContainer .card{ margin-bottom: 0; }
+    .sector-card-head{
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .sector-card-head h3{ margin: 0; font-size: 16px; }
+    .sector-pills{
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--dashText2);
+    }
+    .sector-pill{
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(255,255,255,.06);
+      border: 1px solid rgba(255,255,255,.08);
+      font-weight: 600;
+    }
+    .sector-pill.tzmm{ color: #34d399; border-color: rgba(52,211,153,.28); background: rgba(52,211,153,.09); }
+    .sector-pill.cmd{ color: #38bdf8; border-color: rgba(56,189,248,.28); background: rgba(56,189,248,.09); }
+
     @media (max-width: 768px) {
-      .chartWrap { height: 260px; padding: 5px; }
-      .card { padding: 10px; }
+      .chartWrap { height: 260px; padding: 8px; }
+      .card { padding: 12px; }
       .row > div { min-width: 140px; }
+      .kpi-grid { grid-template-columns: 1fr 1fr; }
+      .kpi-value { font-size: 20px; }
+      .kpi-card.kpi-top .kpi-value { font-size: 16px; }
+      #sectorChartsContainer { grid-template-columns: 1fr; }
     }
 
     pre#table{
@@ -183,16 +266,46 @@
     <div class="small" id="dashStatus"></div>
   </div>
 
-  <div class="card">
-    <h3>גרפים לפי גזרות</h3>
-    <div class="small">כל גרף מציג חלוקה לפי סוגי תרגילים + כמה בוצעו ע"י צמ"מ וכמה ע"י מפקדים/אחרים.</div>
-    <div class="small">בפילטר סוג ניתן לבחור גם ⚔️ פעילות התקפית בלבד.</div>
+  <div id="kpiRow" class="kpi-grid hidden">
+    <div class="kpi-card kpi-total">
+      <div class="kpi-label">סה״כ דוחות</div>
+      <div class="kpi-value" id="kpiTotal">—</div>
+      <div class="kpi-sub" id="kpiRange"></div>
+    </div>
+    <div class="kpi-card kpi-tzmm">
+      <div class="kpi-label">צמ״מ</div>
+      <div class="kpi-value" id="kpiTzmm">—</div>
+      <div class="kpi-sub" id="kpiTzmmPct"></div>
+    </div>
+    <div class="kpi-card kpi-cmd">
+      <div class="kpi-label">מפקדים</div>
+      <div class="kpi-value" id="kpiCmd">—</div>
+      <div class="kpi-sub" id="kpiCmdPct"></div>
+    </div>
+    <div class="kpi-card kpi-top">
+      <div class="kpi-label">גזרה מובילה</div>
+      <div class="kpi-value" id="kpiTopSector">—</div>
+      <div class="kpi-sub" id="kpiTopSectorCount"></div>
+    </div>
   </div>
 
   <div class="card">
     <h3>חיתוך תירגולים וביקורות מפקדים</h3>
-    <div class="small">הגרף מציג רק טפסים שמולאו על ידי מפקדים/אחרים, בחלוקה לפי גזרות וסוג טופס.</div>
+    <div class="small">טפסים שמולאו על ידי מפקדים/אחרים לפי גזרה וסוג.</div>
     <div class="chartWrap"><canvas id="chart_commanders_by_sector"></canvas></div>
+  </div>
+
+  <div class="card">
+    <div class="section-head">
+      <div>
+        <h3 style="margin:0 0 4px 0">גרפים לפי גזרות</h3>
+        <div class="small">חלוקה לפי סוגי פעילות — צמ״מ מול מפקדים.</div>
+      </div>
+      <div class="shared-legend" aria-label="מקרא">
+        <span class="legend-item"><span class="legend-dot" style="background:#34d399"></span>צמ״מ</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#38bdf8"></span>מפקדים</span>
+      </div>
+    </div>
   </div>
 
   <div id="sectorChartsContainer"></div>
